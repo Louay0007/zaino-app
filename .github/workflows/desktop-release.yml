@@ -203,29 +203,39 @@ jobs:
       - name: Build and package the installer
         working-directory: ${{ env.DESKTOP_ROOT }}/apps/examples/desktop-app
         shell: bash
+        # Signing secrets are passed ONLY for a signed build. An empty value is
+        # not neutral: Tauri treats a defined APPLE_CERTIFICATE as "sign this"
+        # and fails inside `security import -f pkcs12`. The unsigned path also
+        # unsets them in the shell, so a future edit here cannot reintroduce it.
         env:
-          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
-          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
-          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
-          APPLE_ID: ${{ secrets.APPLE_ID }}
-          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
-          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
-          APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
-          APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
-          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+          APPLE_CERTIFICATE: ${{ inputs.allow_unsigned && '' || secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ inputs.allow_unsigned && '' || secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_SIGNING_IDENTITY: ${{ inputs.allow_unsigned && '' || secrets.APPLE_SIGNING_IDENTITY }}
+          APPLE_ID: ${{ inputs.allow_unsigned && '' || secrets.APPLE_ID }}
+          APPLE_PASSWORD: ${{ inputs.allow_unsigned && '' || secrets.APPLE_PASSWORD }}
+          APPLE_TEAM_ID: ${{ inputs.allow_unsigned && '' || secrets.APPLE_TEAM_ID }}
+          APPLE_API_KEY: ${{ inputs.allow_unsigned && '' || secrets.APPLE_API_KEY }}
+          APPLE_API_KEY_ID: ${{ inputs.allow_unsigned && '' || secrets.APPLE_API_KEY_ID }}
+          APPLE_API_ISSUER: ${{ inputs.allow_unsigned && '' || secrets.APPLE_API_ISSUER }}
+          AZURE_TENANT_ID: ${{ inputs.allow_unsigned && '' || secrets.AZURE_TENANT_ID }}
+          AZURE_CLIENT_ID: ${{ inputs.allow_unsigned && '' || secrets.AZURE_CLIENT_ID }}
+          AZURE_CLIENT_SECRET: ${{ inputs.allow_unsigned && '' || secrets.AZURE_CLIENT_SECRET }}
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
-          AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
-          AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
-          AZURE_CLIENT_SECRET: ${{ secrets.AZURE_CLIENT_SECRET }}
-          # Rust only cross-compiles within one OS family, so this names the
-          # secondary architecture on macOS/Windows runners.
           TAURI_ENV_TARGET_TRIPLE: ${{ matrix.target || '' }}
         run: |
           set -euo pipefail
           args=(--platform "${{ matrix.platform }}")
           if [ "${{ inputs.allow_unsigned }}" != "false" ]; then
             args+=(--allow-unsigned)
+            # An UNSET variable is the only signal Tauri reads as "do not sign".
+            # An empty one makes it run `security import -f pkcs12` against "",
+            # which fails the bundle. Log-verified: the vars appeared as empty
+            # strings and codesign still ran.
+            unset APPLE_CERTIFICATE APPLE_CERTIFICATE_PASSWORD \
+                  APPLE_SIGNING_IDENTITY APPLE_ID APPLE_PASSWORD APPLE_TEAM_ID \
+                  APPLE_API_KEY APPLE_API_KEY_ID APPLE_API_ISSUER \
+                  AZURE_TENANT_ID AZURE_CLIENT_ID AZURE_CLIENT_SECRET || true
           fi
           bun run scripts/package-desktop.ts "${args[@]}"
 
