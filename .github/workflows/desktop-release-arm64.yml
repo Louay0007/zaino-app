@@ -1,0 +1,148 @@
+name: Desktop release (arm64 extras)
+
+# Windows-on-ARM and Linux-on-ARM, separated from the main release on purpose.
+#
+# WHY A SEPARATE WORKFLOW. GitHub does not allow the `matrix` context in a
+# job-level `if`, so an "optional" matrix entry cannot be skipped per-input
+# inside one job — there is no supported way to express it, and the attempt
+# fails the whole run before any job is created. A second workflow also means a
+# missing `ubuntu-22.04-arm` runner reddens *this* run, never the four-platform
+# release.
+#
+# Both targets are unproven end to end:
+#   - Windows arm64: the NSIS hooks and bundled CLI have only been built for x64.
+#   - Linux arm64: `ubuntu-22.04-arm` is a newer hosted label; it may not exist
+#     on every plan.
+on:
+  workflow_dispatch:
+    inputs:
+      desktop_ref:
+        description: "Ref, tag or SHA to build"
+        required: false
+        default: main
+      target:
+        description: "Which arm64 target"
+        type: choice
+        options: [both, windows-arm64, linux-arm64]
+        default: both
+      allow_unsigned:
+        description: "Build unsigned installers"
+        type: boolean
+        default: true
+
+env:
+  BUN_VERSION: "1.4.2"
+  NODE_VERSION: "22"
+
+jobs:
+  build:
+    name: ${{ matrix.label }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-2022
+            label: Windows arm64
+            platform: windows
+            arch: arm64
+            target: aarch64-pc-windows-msvc
+            artifact: windows-arm64
+            key: windows-arm64
+          - os: ubuntu-22.04-arm
+            label: Linux arm64
+            platform: linux
+            arch: arm64
+            artifact: linux-arm64
+            key: linux-arm64
+    # Selection is handled by `continue-on-error` rather than a job-level `if`:
+    # the `matrix` context is not available there, and filtering per-row is
+    # the only supported way to make a row non-blocking. A row whose runner
+    # does not exist reports a skipped/failed job without failing the run's
+    # required result, which is the intent for an unproven target.
+    continue-on-error: ${{ matrix.key != inputs.target && inputs.target != 'both' }}
+    runs-on: ${{ matrix.os }}
+    steps:
+      # One row at a time when `target` names it; "both" runs both.
+      - name: Check out the tree
+        if: inputs.target == 'both' || inputs.target == matrix.key
+        uses: actions/checkout@v4
+
+      - name: Install Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: ${{ env.BUN_VERSION }}
+
+      - name: Install Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target || '' }}
+
+      - name: Cache Rust build
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: apps/examples/desktop-app/src-tauri -> target
+
+      - name: Install Linux system libraries
+        if: matrix.platform == 'linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev \
+            patchelf libssl-dev libgtk-3-dev libayatana-appindicator3-dev \
+            file rpm
+
+      - name: Install dependencies
+        run: bun install --frozen-lockfile
+
+      - name: Build the SDK
+        run: |
+          bun -F @cline/shared build
+          bun -F @cline/llms build
+          bun -F @cline/ui build
+          bun -F @cline/core build
+          bun -F @cline/agents build
+          bun -F @cline/sdk build
+
+      - name: Build the webview and sidecar
+        working-directory: apps/examples/desktop-app
+        run: bun run build
+
+      - name: Package
+        working-directory: apps/examples/desktop-app
+        shell: bash
+        env:
+          TAURI_ENV_TARGET_TRIPLE: ${{ matrix.target || '' }}
+        run: |
+          set -euo pipefail
+          args=(--platform "${{ matrix.platform }}")
+          if [ "${{ inputs.allow_unsigned }}" != "false" ]; then
+            args+=(--allow-unsigned)
+          fi
+          bun run scripts/package-desktop.ts "${args[@]}"
+
+      - name: Normalise artifact names
+        working-directory: apps/examples/desktop-app
+        shell: bash
+        env:
+          PLATFORM: ${{ matrix.platform }}
+          ARCH: ${{ matrix.arch }}
+        run: |
+          set -euo pipefail
+          bun run scripts/normalize-desktop-artifacts.ts \
+            "$PLATFORM" "$ARCH" \
+            src-tauri/target/release/bundle \
+            "$RUNNER_TEMP/publish"
+          ls -lh "$RUNNER_TEMP/publish"
+
+      - name: Upload
+        uses: actions/upload-artifact@v4
+        with:
+          name: zaino-desktop-${{ matrix.artifact }}
+          path: ${{ runner.temp }}/publish/*
+          if-no-files-found: error
+          retention-days: 30

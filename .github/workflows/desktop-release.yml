@@ -74,11 +74,13 @@ jobs:
         include:
           # macOS ships a .dmg (the site links it directly).
           - os: macos-14
+            label: macOS arm64
             platform: mac
             arch: arm64
             artifact: macos-arm64
             bundle: dmg
           - os: macos-14
+            label: macOS x64
             platform: mac
             arch: x64
             target: x86_64-apple-darwin
@@ -87,47 +89,21 @@ jobs:
           # Windows ships NSIS .exe (the classifier reads .msi too, but the
           # installer hooks are written for NSIS).
           - os: windows-2022
+            label: Windows x64
             platform: windows
             arch: x64
             artifact: windows-x64
             bundle: nsis
-          # Windows arm64 is opt-in (`windows_arm64: true`), not default.
-          # Reason: the NSIS installer hooks and the bundled CLI binary have
-          # only ever been produced for x64 here. Shipping a green matrix entry
-          # nobody has run would be the same mistake as an unsigned mac build
-          # labelled "ready" — so it is available, not assumed.
-          - os: windows-2022
-            platform: windows
-            arch: arm64
-            target: aarch64-pc-windows-msvc
-            artifact: windows-arm64
-            bundle: nsis
-            optional: true
           # Linux ships .deb + .rpm only. AppImage is excluded because
           # linuxdeploy cannot process the Bun-compiled CLI (ldd fails and
           # patchelf corrupts it), which aborts the whole bundle step — see
           # `linuxBundleTargets()` in scripts/package-plan.ts.
           - os: ubuntu-22.04
+            label: Linux x64
             platform: linux
             arch: x64
             artifact: linux-x64
             bundle: deb,rpm
-          - os: ubuntu-22.04-arm
-            platform: linux
-            arch: arm64
-            artifact: linux-arm64
-            bundle: deb,rpm
-            # `ubuntu-22.04-arm` is a newer hosted label; `optional` keeps a
-            # missing runner from reddening the whole release.
-            optional: true
-    # `optional: true` entries are unproven; they run only when asked for, so a
-    # default release cannot go red because of a target nobody has exercised.
-    if: >-
-      ${{
-        !matrix.optional ||
-        (matrix.artifact == 'windows-arm64' && inputs.windows_arm64) ||
-        (matrix.artifact == 'linux-arm64' && inputs.linux_arm64)
-      }}
     runs-on: ${{ matrix.os }}
     steps:
       - name: Check out the workflow repository
