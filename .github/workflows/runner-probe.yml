@@ -3,9 +3,19 @@ on:
   workflow_dispatch:
 jobs:
   probe:
-    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-latest
+            label: macos-latest
+          - os: macos-15
+            label: macos-15
+          - os: windows-latest
+            label: windows-latest
+    runs-on: ${{ matrix.os }}
     steps:
-      - name: Report the runner
+      - name: Report
         run: |
-          echo "hosted runner OK"
-          uname -a
+          echo "label=${{ matrix.label }}"
+          uname -a || ver

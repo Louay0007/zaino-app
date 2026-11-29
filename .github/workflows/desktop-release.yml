@@ -165,10 +165,12 @@ jobs:
         if: matrix.platform == 'linux'
         run: |
           sudo apt-get update
+          # `libappindicator3-dev` is NOT listed: it pins libappindicator3-1,
+          # which conflicts with the ayatana variant the image already ships
+          # ("you have held broken packages"). Tauri only needs the ayatana one.
           sudo apt-get install -y --no-install-recommends \
-            libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev \
-            patchelf libssl-dev libgtk-3-dev libayatana-appindicator3-dev \
-            file rpm
+            libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev \
+            patchelf libssl-dev libgtk-3-dev file rpm
 
       - name: Install desktop dependencies
         working-directory: ${{ env.DESKTOP_ROOT }}
