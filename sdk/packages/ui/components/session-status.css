@@ -1,0 +1,19 @@
+.cline-ui-session-status {
+	--zaino-ui-session-status-color: var(--neutral-a4);
+}
+
+.cline-ui-session-status__dot {
+	background: var(--zaino-ui-session-status-color);
+}
+
+.cline-ui-session-status--neutral .cline-ui-session-status__dot {
+	visibility: hidden;
+}
+
+.cline-ui-session-status--running {
+	--zaino-ui-session-status-color: var(--primary);
+}
+
+.cline-ui-session-status--error {
+	--zaino-ui-session-status-color: var(--error-text);
+}

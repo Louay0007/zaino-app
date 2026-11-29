@@ -1,0 +1,328 @@
+name: Desktop release
+
+# Builds Zaino AI APP installers for every OS and architecture the download
+# page can publish, then (optionally) uploads them to the VPS so
+# /api/downloads lists them.
+#
+# WHY A MATRIX RUNNER, NOT ONE MACHINE. `scripts/package-desktop.ts` refuses to
+# bundle a platform from another host: Tauri shells out to the platform's own
+# tools (iconutil/hdiutil, NSIS/WiX, linuxdeploy/AppImage) and bundles a ~122 MB
+# CLI binary compiled for that target. There is no cross-build path, so each
+# artifact is produced on the runner whose OS it runs on.
+#
+# WHY THE SOURCE IS FETCHED. `desktop/` is a vendored, pruned copy of
+# cline/cline that is gitignored in this repository, so Actions cannot see it.
+# Set the `DESKTOP_REPO` repository variable (e.g. Louay0007/zaino-desktop), or
+# run this workflow from that repository with `desktop_source: current`.
+on:
+  workflow_dispatch:
+    inputs:
+      desktop_ref:
+        description: "Ref, tag or SHA of the desktop repository to build"
+        required: false
+        default: main
+      desktop_source:
+        description: "Where the desktop tree comes from"
+        type: choice
+        options: [external, current]
+        default: external
+      version:
+        description: "Version stamped into the artifact names (blank = package.json)"
+        required: false
+        default: ""
+      publish:
+        description: "Upload the artifacts to the VPS download directory"
+        type: boolean
+        default: false
+      # Signing is not configured for this product yet, so unsigned is the
+      # default. Flip this off only when the Apple/Azure secrets exist.
+      allow_unsigned:
+        description: "Build unsigned installers (no Apple/Azure credentials)"
+        type: boolean
+        default: true
+      windows_arm64:
+        description: "Also build Windows on ARM (unproven end to end)"
+        type: boolean
+        default: false
+      linux_arm64:
+        description: "Also build Linux arm64 (needs the ubuntu-22.04-arm runner)"
+        type: boolean
+        default: false
+  # Tagging is the normal release path; the tag name must match the app version.
+  push:
+    tags:
+      - "desktop-v*"
+
+concurrency:
+  group: desktop-release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  DESKTOP_REPO: ${{ vars.DESKTOP_REPO }}
+  DESKTOP_REF: ${{ inputs.desktop_ref || github.ref_name }}
+  BUN_VERSION: "1.4.2"
+  NODE_VERSION: "22"
+
+jobs:
+  build:
+    name: ${{ matrix.label }}
+    strategy:
+      # One platform failing must not hide the artifacts the others produced:
+      # a partial release is salvageable, a cancelled matrix is not.
+      fail-fast: false
+      matrix:
+        include:
+          # macOS ships a .dmg (the site links it directly).
+          - os: macos-14
+            platform: mac
+            arch: arm64
+            artifact: macos-arm64
+            bundle: dmg
+          - os: macos-14
+            platform: mac
+            arch: x64
+            target: x86_64-apple-darwin
+            artifact: macos-x64
+            bundle: dmg
+          # Windows ships NSIS .exe (the classifier reads .msi too, but the
+          # installer hooks are written for NSIS).
+          - os: windows-2022
+            platform: windows
+            arch: x64
+            artifact: windows-x64
+            bundle: nsis
+          # Windows arm64 is opt-in (`windows_arm64: true`), not default.
+          # Reason: the NSIS installer hooks and the bundled CLI binary have
+          # only ever been produced for x64 here. Shipping a green matrix entry
+          # nobody has run would be the same mistake as an unsigned mac build
+          # labelled "ready" — so it is available, not assumed.
+          - os: windows-2022
+            platform: windows
+            arch: arm64
+            target: aarch64-pc-windows-msvc
+            artifact: windows-arm64
+            bundle: nsis
+            optional: true
+          # Linux ships .deb + .rpm only. AppImage is excluded because
+          # linuxdeploy cannot process the Bun-compiled CLI (ldd fails and
+          # patchelf corrupts it), which aborts the whole bundle step — see
+          # `linuxBundleTargets()` in scripts/package-plan.ts.
+          - os: ubuntu-22.04
+            platform: linux
+            arch: x64
+            artifact: linux-x64
+            bundle: deb,rpm
+          - os: ubuntu-22.04-arm
+            platform: linux
+            arch: arm64
+            artifact: linux-arm64
+            bundle: deb,rpm
+            # `ubuntu-22.04-arm` is a newer hosted label; `optional` keeps a
+            # missing runner from reddening the whole release.
+            optional: true
+    # `optional: true` entries are unproven; they run only when asked for, so a
+    # default release cannot go red because of a target nobody has exercised.
+    if: >-
+      ${{
+        !matrix.optional ||
+        (matrix.artifact == 'windows-arm64' && inputs.windows_arm64) ||
+        (matrix.artifact == 'linux-arm64' && inputs.linux_arm64)
+      }}
+    runs-on: ${{ matrix.os }}
+    steps:
+      - name: Check out the workflow repository
+        uses: actions/checkout@v4
+
+      - name: Check out the desktop tree
+        if: inputs.desktop_source != 'current'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.DESKTOP_REPO_TOKEN || github.token }}
+        run: |
+          set -euo pipefail
+          if [ -z "${DESKTOP_REPO}" ]; then
+            echo "::error::DESKTOP_REPO is unset. Set it under Settings → Variables (e.g. Louay0007/zaino-desktop), or run from the desktop repository with desktop_source=current."
+            exit 1
+          fi
+          git clone --depth 1 --branch "${DESKTOP_REF}" \
+            "https://x-access-token:${GH_TOKEN}@github.com/${DESKTOP_REPO}.git" desktop
+          echo "desktop tree at $(git -C desktop rev-parse --short HEAD)"
+
+      - name: Locate the desktop tree
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ -d desktop/apps/examples/desktop-app ]; then
+            echo "DESKTOP_ROOT=desktop" >> "$GITHUB_ENV"
+          elif [ -d apps/examples/desktop-app ]; then
+            echo "DESKTOP_ROOT=." >> "$GITHUB_ENV"
+          else
+            echo "::error::No apps/examples/desktop-app found. Check DESKTOP_REPO/DESKTOP_REF."
+            exit 1
+          fi
+
+      - name: Install Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: ${{ env.BUN_VERSION }}
+
+      - name: Install Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target || '' }}
+
+      # Cache the two slowest steps across runs: the cargo build and bun's
+      # install. Keyed per target so an arm64 build never reuses x64 objects.
+      - name: Cache Rust build
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: ${{ env.DESKTOP_ROOT }}/apps/examples/desktop-app/src-tauri -> target
+
+      # Tauri's Linux prerequisites. Ubuntu 22.04 only has WebKitGTK 4.1, and
+      # the arm runner needs the same set for linuxdeploy to find its hooks.
+      - name: Install Linux system libraries
+        if: matrix.platform == 'linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev \
+            patchelf libssl-dev libgtk-3-dev libayatana-appindicator3-dev \
+            file rpm
+
+      - name: Install desktop dependencies
+        working-directory: ${{ env.DESKTOP_ROOT }}
+        run: bun install --frozen-lockfile
+
+      # @cline/shared must build before the packages that resolve it through
+      # dist/. This is a known ordering issue in the upstream build script, so
+      # it is sequenced explicitly rather than through `bun run build:sdk`.
+      - name: Build the SDK
+        working-directory: ${{ env.DESKTOP_ROOT }}
+        run: |
+          bun -F @cline/shared build
+          bun -F @cline/llms build
+          bun -F @cline/ui build
+          bun -F @cline/core build
+          bun -F @cline/agents build
+          bun -F @cline/sdk build
+
+      - name: Build the webview and the sidecar bundle
+        working-directory: ${{ env.DESKTOP_ROOT }}/apps/examples/desktop-app
+        run: bun run build
+
+      # The bundler key that selects deb/rpm/AppImage is `bundle.targets` in
+      # tauri.conf.json ("all" here). The script argument only names the
+      # platform; the matrix `bundle` value is documentation for which files
+      # to expect below.
+      - name: Build and package the installer
+        working-directory: ${{ env.DESKTOP_ROOT }}/apps/examples/desktop-app
+        shell: bash
+        env:
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
+          APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+          AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
+          AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
+          AZURE_CLIENT_SECRET: ${{ secrets.AZURE_CLIENT_SECRET }}
+          # Rust only cross-compiles within one OS family, so this names the
+          # secondary architecture on macOS/Windows runners.
+          TAURI_ENV_TARGET_TRIPLE: ${{ matrix.target || '' }}
+        run: |
+          set -euo pipefail
+          args=(--platform "${{ matrix.platform }}")
+          if [ "${{ inputs.allow_unsigned }}" != "false" ]; then
+            args+=(--allow-unsigned)
+          fi
+          bun run scripts/package-desktop.ts "${args[@]}"
+
+      # The published names are owned by a tested script, not by shell here:
+      # /api/downloads classifies by extension and reads the arch from the
+      # name, so a typo silently removes an artifact from the download page.
+      # See scripts/normalize-desktop-artifacts.ts + its test.
+      - name: Normalise artifact names
+        working-directory: ${{ env.DESKTOP_ROOT }}/apps/examples/desktop-app
+        shell: bash
+        env:
+          PLATFORM: ${{ matrix.platform }}
+          ARCH: ${{ matrix.arch }}
+        run: |
+          set -euo pipefail
+          bun run scripts/normalize-desktop-artifacts.ts \
+            "$PLATFORM" "$ARCH" \
+            src-tauri/target/release/bundle \
+            "$RUNNER_TEMP/publish"
+          ls -lh "$RUNNER_TEMP/publish"
+
+      # A matrix entry that produced nothing must fail here, not silently ship
+      # a release page missing an architecture.
+      - name: Fail when the expected installer is absent
+        shell: bash
+        env:
+          PLATFORM: ${{ matrix.platform }}
+        run: |
+          set -euo pipefail
+          count=$(ls -1 "$RUNNER_TEMP/publish" | wc -l | tr -d ' ')
+          if [ "$count" = "0" ]; then
+            echo "::error::No installer produced for $PLATFORM — packaging silently succeeded without output."
+            exit 1
+          fi
+
+      - name: Upload installers
+        uses: actions/upload-artifact@v4
+        with:
+          name: zaino-desktop-${{ matrix.artifact }}
+          path: ${{ runner.temp }}/publish/*
+          if-no-files-found: error
+          retention-days: 30
+
+  # Landing them on the VPS is separate from building them so a broken upload
+  # never discards six successful builds.
+  publish:
+    name: Publish to the download page
+    needs: build
+    if: inputs.publish
+    runs-on: ubuntu-22.04
+    steps:
+      - name: Download every installer
+        uses: actions/download-artifact@v4
+        with:
+          pattern: zaino-desktop-*
+          path: release
+          merge-multiple: true
+
+      - name: Show what will be published
+        run: ls -lh release
+
+      # Same host the deploy workflow targets; files land in the directory
+      # `/api/downloads` reads and Caddy serves from `/downloads/*`.
+      - name: Copy to the VPS
+        env:
+          SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          SSH_HOST: ${{ secrets.DEPLOY_HOST }}
+          SSH_USER: ${{ secrets.DEPLOY_USER || 'gateway' }}
+        run: |
+          set -euo pipefail
+          if [ -z "$SSH_KEY" ] || [ -z "$SSH_HOST" ]; then
+            echo "::error::DEPLOY_SSH_KEY / DEPLOY_HOST not set; cannot publish."
+            exit 1
+          fi
+          install -m 600 /dev/null /tmp/deploy_key
+          printf '%s' "$SSH_KEY" > /tmp/deploy_key
+          ssh-keyscan -H "$SSH_HOST" >> ~/.ssh/known_hosts 2>/dev/null
+          scp -i /tmp/deploy_key -o StrictHostKeyChecking=yes \
+            release/* "$SSH_USER@$SSH_HOST:/opt/gateway/data/downloads/"
+          ssh -i /tmp/deploy_key -o StrictHostKeyChecking=yes "$SSH_USER@$SSH_HOST" \
+            'ls -lh /opt/gateway/data/downloads/ | tail -20'

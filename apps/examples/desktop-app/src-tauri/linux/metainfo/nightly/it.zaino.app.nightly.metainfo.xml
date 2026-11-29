@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  AppStream metadata for the .deb/.rpm packages. Software centers (GNOME
+  Software, KDE Discover) read this from /usr/share/metainfo to show the app's
+  icon, screenshots, and description; without it the app shows a placeholder
+  icon, "No screenshots", and is missing from the Installed list.
+
+  The launchable must match the .desktop file tauri-bundler generates, which is
+  named after productName. Each channel installs side by side, so each ships its
+  own copy of this file under linux/metainfo/<channel>/.
+-->
+<component type="desktop-application">
+	<id>it.zaino.app.nightly</id>
+	<launchable type="desktop-id">Zaino AI APP Nightly.desktop</launchable>
+	<name>Zaino AI APP Nightly</name>
+	<summary>AI coding agent</summary>
+	<developer id="it.zaino">
+		<name>Zaino AI APP</name>
+	</developer>
+	<metadata_license>CC0-1.0</metadata_license>
+	<project_license>Apache-2.0</project_license>
+	<description>
+		<p>Zaino AI APP is an AI coding agent. It reads your code, edits files, runs commands, and works through tasks with you in any project on your machine.</p>
+	</description>
+	<url type="homepage">https://zaino.soon.it</url>
+	<url type="help">https://zaino.soon.it/docs</url>
+	<url type="bugtracker">https://zaino.soon.it/docs</url>
+	<content_rating type="oars-1.1" />
+</component>
