@@ -182,11 +182,14 @@ jobs:
       - name: Build the SDK
         working-directory: ${{ env.DESKTOP_ROOT }}
         run: |
+          # Order matters: core imports @cline/agents through its dist, and
+          # agents in turn resolves shared/llms. Building core before agents
+          # fails with "Cannot find module '@cline/agents'".
           bun -F @cline/shared build
           bun -F @cline/llms build
           bun -F @cline/ui build
-          bun -F @cline/core build
           bun -F @cline/agents build
+          bun -F @cline/core build
           bun -F @cline/sdk build
 
       - name: Build the webview and the sidecar bundle
