@@ -139,10 +139,16 @@ jobs:
           ARCH: ${{ matrix.arch }}
         run: |
           set -euo pipefail
+          # A cross-arch build writes under target/<triple>/release/bundle —
+          # log-verified on the macOS x64 leg, which produced a valid 163 MB
+          # dmg in target/x86_64-apple-darwin/... while this step looked at the
+          # native path.
+          bundle="src-tauri/target/release/bundle"
+          if [ -n "${TAURI_ENV_TARGET_TRIPLE:-}" ]; then
+            bundle="src-tauri/target/${TAURI_ENV_TARGET_TRIPLE}/release/bundle"
+          fi
           bun run scripts/normalize-desktop-artifacts.ts \
-            "$PLATFORM" "$ARCH" \
-            src-tauri/target/release/bundle \
-            "$RUNNER_TEMP/publish"
+            "$PLATFORM" "$ARCH" "$bundle" "$RUNNER_TEMP/publish"
           ls -lh "$RUNNER_TEMP/publish"
 
       - name: Upload
