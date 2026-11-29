@@ -190,6 +190,11 @@ jobs:
           bun -F @cline/ui build
           bun -F @cline/agents build
           bun -F @cline/core build
+          # The plugin runtime is a second, separate bundle into
+          # core/dist/plugin-runtime. `bun run build:sdk` does this too; skipping
+          # it makes the bundled CLI fail with "failed to read asset
+          # .../dist/plugin-runtime".
+          bun sdk/packages/core/build-plugin-runtime.mts
           bun -F @cline/sdk build
 
       - name: Build the webview and the sidecar bundle
