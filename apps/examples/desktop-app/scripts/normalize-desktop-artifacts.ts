@@ -16,13 +16,21 @@
  *   zaino-desktop-linux-x86_64.rpm       zaino-desktop-linux-aarch64.rpm
  */
 
+import { copyFileSync, mkdirSync, readdirSync } from "node:fs";
+import { join, relative } from "node:path";
+
 export type DesktopTargetPlatform = "mac" | "windows" | "linux";
 export type DesktopTargetArch = "arm64" | "x64";
 
 export interface NormalizeInput {
 	platform: DesktopTargetPlatform;
 	arch: DesktopTargetArch;
-	/** Every file Tauri wrote into the bundle directory. */
+	/**
+	 * Files Tauri wrote, as paths relative to the bundle root. Tauri nests one
+	 * directory per format (`deb/…`, `rpm/…`, `dmg/…`), so a flat listing of
+	 * the root finds nothing — which is exactly how the first Linux run
+	 * reported "no publishable artifact" after a successful 180 MB build.
+	 */
 	files: readonly string[];
 }
 
@@ -49,8 +57,9 @@ export function archSuffix(
 }
 
 function extensionOf(file: string): string {
-	const index = file.lastIndexOf(".");
-	return index === -1 ? "" : file.slice(index).toLowerCase();
+	const base = file.slice(file.lastIndexOf("/") + 1);
+	const index = base.lastIndexOf(".");
+	return index === -1 ? "" : base.slice(index).toLowerCase();
 }
 
 /**
@@ -105,10 +114,21 @@ export function normalizeDesktopArtifactNames(
 	return out;
 }
 
-async function main(): Promise<void> {
-	const { readdirSync, copyFileSync, mkdirSync } = await import("node:fs");
-	const { join } = await import("node:path");
+/** Every file under `root`, as paths relative to it. */
+function listFilesRecursively(root: string): string[] {
+	const out: string[] = [];
+	const walk = (dir: string) => {
+		for (const entry of readdirSync(dir, { withFileTypes: true })) {
+			const full = join(dir, entry.name);
+			if (entry.isDirectory()) walk(full);
+			else out.push(relative(root, full));
+		}
+	};
+	walk(root);
+	return out;
+}
 
+function main(): void {
 	const [platform, arch, from, to] = process.argv.slice(2);
 	if (!platform || !arch || !from || !to) {
 		throw new Error(
@@ -118,7 +138,7 @@ async function main(): Promise<void> {
 	const plan = normalizeDesktopArtifactNames({
 		platform: platform as DesktopTargetPlatform,
 		arch: arch as DesktopTargetArch,
-		files: readdirSync(from),
+		files: listFilesRecursively(from),
 	});
 	if (plan.length === 0) {
 		throw new Error(`no publishable artifact found in ${from}`);
@@ -131,5 +151,5 @@ async function main(): Promise<void> {
 }
 
 if (import.meta.main) {
-	void main();
+	main();
 }

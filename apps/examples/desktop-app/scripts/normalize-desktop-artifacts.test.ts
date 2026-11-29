@@ -72,6 +72,33 @@ describe("desktop artifact names", () => {
 		]);
 	});
 
+	it("finds bundles nested one directory per format", () => {
+		// Tauri writes bundle/deb/*.deb, bundle/rpm/*.rpm, bundle/dmg/*.dmg.
+		// Listing only the root found nothing, and Linux reported "no
+		// publishable artifact" after a successful 180 MB build.
+		const plan = normalizeDesktopArtifactNames({
+			platform: "linux",
+			arch: "x64",
+			files: [
+				"deb/Zaino AI APP_0.0.51_amd64.deb",
+				"rpm/Zaino AI APP-0.0.51-1.x86_64.rpm",
+			],
+		});
+		expect(plan.map((p) => p.target)).toEqual([
+			"zaino-desktop-linux-amd64.deb",
+			"zaino-desktop-linux-x86_64.rpm",
+		]);
+		expect(plan[0]?.source).toBe("deb/Zaino AI APP_0.0.51_amd64.deb");
+
+		expect(
+			normalizeDesktopArtifactNames({
+				platform: "mac",
+				arch: "arm64",
+				files: ["dmg/Zaino AI APP_0.0.51_aarch64.dmg"],
+			})[0]?.target,
+		).toBe("zaino-desktop-mac-arm64.dmg");
+	});
+
 	it("drops formats the page does not publish", () => {
 		// A .msi is classified by the route but the NSIS hooks do not run for
 		// it, so shipping it would be an installer with the wrong behaviour.
