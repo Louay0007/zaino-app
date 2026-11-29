@@ -1,0 +1,7 @@
+name: runner probe
+on: workflow_dispatch
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo "hosted runner OK: $(uname -a)"
