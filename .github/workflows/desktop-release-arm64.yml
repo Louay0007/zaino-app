@@ -41,14 +41,14 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - os: windows-2022
+          - os: windows-latest
             label: Windows arm64
             platform: windows
             arch: arm64
             target: aarch64-pc-windows-msvc
             artifact: windows-arm64
             key: windows-arm64
-          - os: ubuntu-22.04-arm
+          - os: ubuntu-24.04-arm
             label: Linux arm64
             platform: linux
             arch: arm64

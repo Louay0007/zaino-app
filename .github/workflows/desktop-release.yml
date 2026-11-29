@@ -73,13 +73,13 @@ jobs:
       matrix:
         include:
           # macOS ships a .dmg (the site links it directly).
-          - os: macos-14
+          - os: macos-15
             label: macOS arm64
             platform: mac
             arch: arm64
             artifact: macos-arm64
             bundle: dmg
-          - os: macos-14
+          - os: macos-15
             label: macOS x64
             platform: mac
             arch: x64
@@ -88,7 +88,7 @@ jobs:
             bundle: dmg
           # Windows ships NSIS .exe (the classifier reads .msi too, but the
           # installer hooks are written for NSIS).
-          - os: windows-2022
+          - os: windows-latest
             label: Windows x64
             platform: windows
             arch: x64
