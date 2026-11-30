@@ -190,12 +190,16 @@ jobs:
           bun -F @cline/ui build
           bun -F @cline/agents build
           bun -F @cline/core build
+          # @cline/sdk must build BEFORE the plugin runtime: the runtime
+          # resolves every package's declared exports on disk, and sdk's is
+          # ./dist/index.js — which does not exist until this line runs. Doing
+          # it the other way round fails with "Missing plugin runtime export".
+          bun -F @cline/sdk build
           # The plugin runtime is a second, separate bundle into
           # core/dist/plugin-runtime. `bun run build:sdk` does this too; skipping
           # it makes the bundled CLI fail with "failed to read asset
           # .../dist/plugin-runtime".
           bun sdk/packages/core/build-plugin-runtime.mts
-          bun -F @cline/sdk build
 
       - name: Build the webview and the sidecar bundle
         working-directory: ${{ env.DESKTOP_ROOT }}/apps/examples/desktop-app
