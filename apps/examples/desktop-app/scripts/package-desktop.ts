@@ -208,10 +208,49 @@ const copyArtifact = (source: string, outputName: string): string => {
 	return destination;
 };
 
+/**
+ * Ad-hoc sign an unsigned app bundle.
+ *
+ * WHY THIS MUST RUN BEFORE THE DMG EXISTS. Tauri bundles the `.app` into the
+ * `.dmg` during `tauri build`, and the binary arrives with only a linker
+ * signature that the bundling step invalidates. Re-signing the *extracted*
+ * copy (what this script used to do) leaves the DMG untouched, so every
+ * download carried an invalid signature. macOS refuses to launch that with
+ * "is damaged and can't be opened" — and unlike an untrusted app, a broken
+ * signature offers no Open Anyway button, only Move to Trash. Re-signing
+ * first turns the dialog into the ordinary "cannot verify" one, which the
+ * user can allow from System Settings.
+ */
 const signUnsignedMacApp = async (appPath: string): Promise<void> => {
 	await $`codesign --force --deep --sign - ${appPath}`;
 	await $`codesign --verify --deep --strict --verbose=2 ${appPath}`;
 	await $`xattr -cr ${appPath}`;
+};
+
+/**
+ * Rebuild the `.dmg` from an already re-signed `.app`.
+ *
+ * Tauri's DMG was created from the broken-signature bundle, so it cannot be
+ * repaired in place — the mounted app is read-only and the image is the
+ * signature's subject. Recreating the image from the signed bundle is the
+ * only way the bytes the visitor downloads match the bytes that verify.
+ */
+const rebuildSignedDmg = async (
+	appPath: string,
+	dmgPath: string,
+	volumeName: string,
+): Promise<void> => {
+	const staging = path.join(APP_ROOT, "dist", ".dmg-staging");
+	rmSync(staging, { recursive: true, force: true });
+	mkdirSync(staging, { recursive: true });
+	cpSync(appPath, path.join(staging, `${APP_NAME}.app`), { recursive: true });
+
+	// The Applications shortcut is what makes the window drag-to-install.
+	await $`ln -s /Applications ${path.join(staging, "Applications")}`;
+
+	// `-ov` overwrites, so the stale Tauri image needs no separate delete.
+	await $`hdiutil create -volname ${volumeName} -srcfolder ${staging} -ov -format UDZO ${dmgPath}`;
+	rmSync(staging, { recursive: true, force: true });
 };
 
 const verifySignedMacApp = async (appPath: string): Promise<void> => {
@@ -229,32 +268,37 @@ const collectMacArtifacts = async (
 		throw new Error(`macOS app bundle was not created at ${appPath}`);
 	}
 
-	if (allowUnsignedMac && !macDistributionCredentialsConfigured()) {
+	const adHocOnly = allowUnsignedMac && !macDistributionCredentialsConfigured();
+	if (adHocOnly) {
 		console.warn(
-			"creating a local-only ad-hoc signed macOS package; this is not suitable for quarantined downloads.",
+			"ad-hoc signing the macOS package; it installs without a Developer ID, but macOS still asks the user to confirm first launch.",
 		);
 		await signUnsignedMacApp(appPath);
 	} else {
 		await verifySignedMacApp(appPath);
 	}
 
+	// Rebuild the DMG from the bundle that was JUST signed or verified. Tauri
+	// wrote its image earlier in `tauri build`, from the pre-signing copy, so
+	// keeping it would ship the invalid signature this step exists to fix.
+	for (const dmgPath of walkFiles(path.join(BUNDLE_ROOT, "dmg")).filter(
+		(file) => file.endsWith(".dmg"),
+	)) {
+		await rebuildSignedDmg(appPath, dmgPath, APP_NAME);
+	}
+
 	const arch = process.arch === "arm64" ? "arm64" : "x64";
-	const suffix =
-		allowUnsignedMac && !macDistributionCredentialsConfigured()
-			? "-local-unsigned"
-			: "";
+	const suffix = adHocOnly ? "-local-unsigned" : "";
 	const zipName = `${sanitizeName(APP_NAME)}-${version}-macos-${arch}${suffix}.zip`;
 	const zipPath = path.join(PACKAGE_ROOT, zipName);
 	rmSync(zipPath, { force: true });
 	await $`ditto -c -k --keepParent ${appPath} ${zipPath}`;
 
 	const artifacts = [zipPath];
-	if (!suffix) {
-		for (const dmgPath of walkFiles(path.join(BUNDLE_ROOT, "dmg")).filter(
-			(file) => file.endsWith(".dmg"),
-		)) {
-			artifacts.push(copyArtifact(dmgPath, path.basename(dmgPath)));
-		}
+	for (const dmgPath of walkFiles(path.join(BUNDLE_ROOT, "dmg")).filter(
+		(file) => file.endsWith(".dmg"),
+	)) {
+		artifacts.push(copyArtifact(dmgPath, path.basename(dmgPath)));
 	}
 
 	return artifacts;
